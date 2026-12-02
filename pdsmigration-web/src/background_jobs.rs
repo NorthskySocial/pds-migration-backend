@@ -7,8 +7,8 @@ use futures_util::StreamExt;
 use pdsmigration_common::{
     activate_account_agent, build_agent, deactivate_account, did_blobs_path, download_blob,
     export_pds_api, format_cid, login_helper, missing_blobs, upload_blob, wait_for_rate_limit,
-    write_blob_stream, ExportBlobsRequest, ExportPDSRequest, GetBlobRequest, MigrationError,
-    UploadBlobsRequest,
+    write_blob_stream, ExportBlobsRequest, ExportPDSRequest, GetBlobRequest, MigrateSpacesRequest,
+    MigrationError, UploadBlobsRequest,
 };
 use prometheus::Registry;
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,7 @@ pub enum JobKind {
     ExportBlobs,
     UploadBlobs,
     ExportRepo,
+    MigrateSpaces,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -117,6 +118,8 @@ pub struct JobRecord {
     pub progress: Option<JobProgress>,
     #[serde(default)]
     pub blob_failures: Vec<BlobFailure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_result: Option<serde_json::Value>,
 }
 
 impl JobRecord {
@@ -131,6 +134,7 @@ impl JobRecord {
             finished_at: None,
             progress: Some(JobProgress::default()),
             blob_failures: Vec::new(),
+            space_result: None,
         }
     }
 }
@@ -159,6 +163,12 @@ impl Default for JobState {
 }
 
 impl JobState {
+    pub fn set_space_result(&mut self, id: Uuid, outcome: serde_json::Value) {
+        if let Some(record) = self.records.get_mut(&id) {
+            record.space_result = Some(outcome);
+        }
+    }
+
     pub fn prune_finished(&mut self, retention: Duration) {
         let now = now_millis();
         let retention_ms = retention.as_millis() as u64;
@@ -419,6 +429,69 @@ impl JobManager {
             {
                 let mut st = state.write().await;
                 st.finalize(id, result);
+            }
+        });
+
+        Ok(id)
+    }
+
+    #[tracing::instrument(skip(self))]
+    pub async fn spawn_migrate_spaces(
+        &self,
+        request: MigrateSpacesRequest,
+    ) -> Result<Uuid, ApiError> {
+        let id = Uuid::new_v4();
+        let did = request.did.clone();
+        self.migration_tracker.refresh(&did);
+        tracing::info!("[{}] Spawning migrate_spaces job {}", did, id);
+        let rec = JobRecord::new(id, JobKind::MigrateSpaces);
+
+        {
+            let _artifact_gc_guard = self.lock_artifact_gc().await;
+            let mut st = self.state.write().await;
+            st.prune_finished(self.retention);
+            st.records.insert(id, rec);
+            st.metrics.job_enqueued("migrate_spaces");
+        }
+
+        let state = self.state.clone();
+        let migration_tracker = self.migration_tracker.clone();
+        tokio::spawn(async move {
+            {
+                let mut st = state.write().await;
+                st.set_running(id);
+            }
+            match pdsmigration_common::migrate_spaces(request).await {
+                Ok(outcome) => {
+                    let succeeded = match serde_json::to_value(&outcome) {
+                        Ok(result) => {
+                            let mut st = state.write().await;
+                            st.set_space_result(id, result);
+                            st.finalize(id, Ok(()));
+                            true
+                        }
+                        Err(_) => {
+                            let mut st = state.write().await;
+                            st.finalize(
+                                id,
+                                Err(MigrationError::Runtime {
+                                    message: "Failed to serialize Spaces migration result"
+                                        .to_string(),
+                                }),
+                            );
+                            false
+                        }
+                    };
+                    migration_tracker.finish_job(&did, succeeded, false);
+                }
+                Err(error) => {
+                    let succeeded = false;
+                    {
+                        let mut st = state.write().await;
+                        st.finalize(id, Err(error));
+                    }
+                    migration_tracker.finish_job(&did, succeeded, false);
+                }
             }
         });
 
@@ -906,6 +979,16 @@ mod tests {
         let record = JobRecord::new(id, JobKind::ExportRepo);
 
         assert!(matches!(record.kind, JobKind::ExportRepo));
+    }
+
+    #[test]
+    fn test_job_record_new_migrate_spaces() {
+        let id = Uuid::new_v4();
+        let record = JobRecord::new(id, JobKind::MigrateSpaces);
+
+        assert!(matches!(record.kind, JobKind::MigrateSpaces));
+        assert_eq!(record.status, JobStatus::Queued);
+        assert!(record.space_result.is_none());
     }
 
     #[test]
