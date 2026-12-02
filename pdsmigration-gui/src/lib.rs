@@ -11,9 +11,10 @@ use hex::ToHex;
 use indexmap::IndexMap;
 use multibase::Base::Base58Btc;
 use pdsmigration_common::{
-    CreateAccountRequest, DeactivateAccountRequest, ExportAllBlobsRequest, ExportBlobsRequest,
-    ExportPDSRequest, ImportPDSRequest, MigratePlcRequest, MigratePreferencesRequest,
-    MigrationError, PlcOperation, RequestTokenRequest, ServiceAuthRequest, UploadBlobsRequest,
+    normalize_pds_host as normalize_common_pds_host, CreateAccountRequest,
+    DeactivateAccountRequest, ExportAllBlobsRequest, ExportBlobsRequest, ExportPDSRequest,
+    ImportPDSRequest, MigratePlcRequest, MigratePreferencesRequest, MigrationError, PlcOperation,
+    RequestTokenRequest, ServiceAuthRequest, UploadBlobsRequest,
 };
 use rand::distr::Alphanumeric;
 use rand::RngExt;
@@ -1009,42 +1010,15 @@ pub fn encode_did_key(pubkey: &PublicKey) -> String {
 /// Normalizes a PDS host string in-place, ensuring it has an `https://` scheme
 /// if missing, and is a valid URL.
 pub fn normalize_pds_host(host: &mut String) -> Result<(), GuiError> {
-    let trimmed = host.trim().to_string();
-    if trimmed.is_empty() {
-        tracing::error!("PDS host cannot be empty");
+    normalize_common_pds_host(host).map_err(|error| {
+        tracing::error!("Invalid PDS host '{}': {}", host, error);
+        GuiError::InvalidPdsEndpoint
+    })?;
+    if !host.starts_with("https://") {
+        tracing::error!("PDS host must use HTTPS protocol");
         return Err(GuiError::InvalidPdsEndpoint);
     }
-    *host = trimmed;
-
-    // If no scheme is present, autocomplete with https://
-    let has_scheme = host.starts_with("http://") || host.starts_with("https://");
-    if !has_scheme {
-        // Reject inputs that already contain a different scheme
-        if host.contains("://") {
-            tracing::error!("PDS host must use HTTPS protocol");
-            return Err(GuiError::InvalidPdsEndpoint);
-        }
-        tracing::warn!(
-            "PDS host '{}' is missing a URL protocol; defaulting to https://",
-            host
-        );
-        *host = format!("https://{}", host);
-    }
-
-    match reqwest::Url::parse(host.as_str()) {
-        Ok(url) if url.scheme() == "https" && url.host_str().is_some() => Ok(()),
-        Ok(_) => {
-            tracing::error!("PDS host must use HTTPS protocol");
-            Err(GuiError::InvalidPdsEndpoint)
-        }
-        Err(e) => {
-            tracing::error!(
-                "Invalid URL format. PDS host must use HTTPS protocol: {}",
-                e
-            );
-            Err(GuiError::InvalidPdsEndpoint)
-        }
-    }
+    Ok(())
 }
 
 #[cfg(test)]

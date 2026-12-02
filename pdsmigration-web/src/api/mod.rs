@@ -13,6 +13,7 @@ mod migrations;
 mod plc_tombstone;
 mod request_token;
 mod service_auth;
+mod spaces;
 mod upload_blobs;
 
 use serde::{Deserialize, Deserializer};
@@ -22,6 +23,17 @@ where
     D: Deserializer<'de>,
 {
     String::deserialize(deserializer).map(|value| value.trim().to_string())
+}
+
+fn deserialize_trimmed_option<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(|value| {
+        value
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    })
 }
 
 pub use activate_account::*;
@@ -39,4 +51,5 @@ pub use migrations::*;
 pub use plc_tombstone::*;
 pub use request_token::*;
 pub use service_auth::*;
+pub use spaces::*;
 pub use upload_blobs::*;

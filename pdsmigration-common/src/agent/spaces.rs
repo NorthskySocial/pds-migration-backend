@@ -3,11 +3,28 @@ use serde::{Deserialize, Serialize};
 
 pub const STAR_CONTENT_TYPE: &str = "application/vnd.dasl.star";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SpacesSupport {
     Supported,
     Unsupported,
     Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpacesAccess {
+    Ok,
+    NoAccess,
+    Unknown,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpacesProbe {
+    pub support: SpacesSupport,
+    pub access: SpacesAccess,
+    pub has_spaces: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,6 +207,39 @@ pub async fn probe_spaces_support(pds_host: &str, token: Option<&str>) -> Spaces
             }
         }
         Err(_) => SpacesSupport::Unknown,
+    }
+}
+
+pub async fn probe_spaces_access(pds_host: &str, token: &str) -> SpacesProbe {
+    let support = probe_spaces_support(pds_host, Some(token)).await;
+    match support {
+        SpacesSupport::Unsupported => SpacesProbe {
+            support,
+            access: SpacesAccess::Unsupported,
+            has_spaces: Some(false),
+        },
+        SpacesSupport::Unknown => SpacesProbe {
+            support,
+            access: SpacesAccess::Unknown,
+            has_spaces: None,
+        },
+        SpacesSupport::Supported => match list_spaces(pds_host, token, 1, None).await {
+            Ok(output) => SpacesProbe {
+                support,
+                access: SpacesAccess::Ok,
+                has_spaces: Some(!output.spaces.is_empty()),
+            },
+            Err(error) if error.is_space_scope_error() => SpacesProbe {
+                support,
+                access: SpacesAccess::NoAccess,
+                has_spaces: None,
+            },
+            Err(_) => SpacesProbe {
+                support,
+                access: SpacesAccess::Unknown,
+                has_spaces: None,
+            },
+        },
     }
 }
 
@@ -484,5 +534,56 @@ mod tests {
             message: "Missing required scope".to_string(),
         };
         assert!(error.is_space_scope_error());
+    }
+
+    #[tokio::test]
+    async fn access_probe_reports_has_spaces_and_no_spaces() {
+        let pds = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/xrpc/com.atproto.space.authorizeSpaceSync"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "error": "InvalidRequest",
+                "message": "Missing required field: space"
+            })))
+            .mount(&pds)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/xrpc/com.atproto.space.listSpaces"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "spaces": [{"space": "at:space/did:plc:test/com.atproto.space.type.community/general"}]
+            })))
+            .mount(&pds)
+            .await;
+
+        let probe = probe_spaces_access(&pds.uri(), "token").await;
+        assert_eq!(probe.support, SpacesSupport::Supported);
+        assert_eq!(probe.access, SpacesAccess::Ok);
+        assert_eq!(probe.has_spaces, Some(true));
+    }
+
+    #[tokio::test]
+    async fn access_probe_reports_scope_missing() {
+        let pds = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/xrpc/com.atproto.space.authorizeSpaceSync"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "error": "InvalidRequest",
+                "message": "Missing required field: space"
+            })))
+            .mount(&pds)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/xrpc/com.atproto.space.listSpaces"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": "ScopeMissingError",
+                "message": "Missing required scope"
+            })))
+            .mount(&pds)
+            .await;
+
+        let probe = probe_spaces_access(&pds.uri(), "token").await;
+        assert_eq!(probe.support, SpacesSupport::Supported);
+        assert_eq!(probe.access, SpacesAccess::NoAccess);
+        assert_eq!(probe.has_spaces, None);
     }
 }

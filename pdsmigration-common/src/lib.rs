@@ -36,6 +36,38 @@ pub use upload_blobs::*;
 pub const REDACTED: &str = "[REDACTED]";
 pub const APPLICATION_JSON: &str = "application/json";
 
+/// Normalizes a PDS host in place.
+/// Adds `https://` when no scheme is present, trims whitespace and validates the URL.
+pub fn normalize_pds_host(host: &mut String) -> Result<(), MigrationError> {
+    let trimmed = host.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(MigrationError::Validation {
+            field: "pds_host".to_string(),
+        });
+    }
+    *host = trimmed;
+
+    if !host.starts_with("http://") && !host.starts_with("https://") {
+        if host.contains("://") {
+            return Err(MigrationError::Validation {
+                field: "pds_host".to_string(),
+            });
+        }
+        *host = format!("https://{}", host);
+    }
+
+    let url = reqwest::Url::parse(host).map_err(|_| MigrationError::Validation {
+        field: "pds_host".to_string(),
+    })?;
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+        return Err(MigrationError::Validation {
+            field: "pds_host".to_string(),
+        });
+    }
+    *host = url.as_str().trim_end_matches('/').to_string();
+    Ok(())
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct GetRepoRequest {
     pub did: Did,
@@ -243,6 +275,29 @@ mod tests {
         let base = downloads_dir().expect("downloads dir should be readable");
         let path = repo_car_path("did:plc:abc123").expect("downloads dir should be readable");
         assert_eq!(path.parent(), Some(base.as_path()));
+    }
+
+    #[test]
+    fn normalize_pds_host_trims_and_autocompletes_https() {
+        let mut host = "  northsky.social  ".to_string();
+        normalize_pds_host(&mut host).unwrap();
+        assert_eq!(host, "https://northsky.social");
+    }
+
+    #[test]
+    fn normalize_pds_host_accepts_http() {
+        let mut host = "http://127.0.0.1:31001".to_string();
+        normalize_pds_host(&mut host).unwrap();
+        assert_eq!(host, "http://127.0.0.1:31001");
+    }
+
+    #[test]
+    fn normalize_pds_host_rejects_other_schemes_and_empty_values() {
+        let mut ftp = "ftp://pds.example.com".to_string();
+        assert!(normalize_pds_host(&mut ftp).is_err());
+
+        let mut empty = "   ".to_string();
+        assert!(normalize_pds_host(&mut empty).is_err());
     }
 
     #[test]

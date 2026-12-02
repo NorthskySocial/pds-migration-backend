@@ -38,6 +38,7 @@ impl Modify for SecurityAddon {
         sign_and_submit_plc_tombstone_api,
         get_migrations_api,
         get_service_auth_api,
+        probe_spaces_api,
         enqueue_export_blobs_job_api,
         enqueue_export_repo_job_api,
         enqueue_upload_blobs_job_api,
@@ -63,6 +64,8 @@ impl Modify for SecurityAddon {
             MigrationStatus,
             ServiceAuthApiRequest,
             ServiceAuthResponse,
+            ProbeSpacesApiRequest,
+            ProbeSpacesApiResponse,
             // Jobs
             crate::background_jobs::JobKind,
             crate::background_jobs::JobStatus,
