@@ -4,6 +4,7 @@ mod blobs;
 mod identity;
 mod preferences;
 mod repo;
+mod spaces;
 mod types;
 
 pub use account::*;
@@ -12,6 +13,7 @@ pub use blobs::*;
 pub use identity::*;
 pub use preferences::*;
 pub use repo::*;
+pub use spaces::*;
 pub use types::*;
 
 pub(crate) fn rate_limit_bypass_key() -> Option<String> {
