@@ -215,6 +215,10 @@ pub async fn upload_blob(
                     tracing::info!("[{}] Successfully uploaded blob {}", did_str, blob_id);
                     Ok(())
                 }
+                reqwest::StatusCode::TOO_MANY_REQUESTS => {
+                    tracing::warn!("[{}] Rate limited uploading blob {}", did_str, blob_id);
+                    Err(MigrationError::RateLimitReached)
+                }
                 reqwest::StatusCode::BAD_REQUEST => {
                     let status = output.status();
                     let body = output.text().await.unwrap_or_default();

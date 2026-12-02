@@ -57,7 +57,12 @@ pub async fn enqueue_migrate_spaces_job_api(
     req: web::Json<MigrateSpacesApiRequest>,
 ) -> Result<HttpResponse, ApiError> {
     let req = req.into_inner();
-    if req.did.is_empty() || req.origin.is_empty() || req.destination.is_empty() {
+    if req.did.is_empty()
+        || req.origin.is_empty()
+        || req.destination.is_empty()
+        || req.origin_token.is_empty()
+        || req.destination_token.is_empty()
+    {
         return Err(ApiError::Validation {
             field: "did, origin, or destination".to_string(),
         });

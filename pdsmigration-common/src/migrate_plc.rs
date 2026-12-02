@@ -1,8 +1,29 @@
 use crate::{
-    build_agent, login_helper, recommended_plc, sign_plc, submit_plc, MigrationError, REDACTED,
+    build_agent, login_helper, recommended_plc, sign_plc, submit_plc, MigrationError,
+    RecommendedDidOutputData, REDACTED,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
+
+fn build_migration_plc_input(
+    recommended: RecommendedDidOutputData,
+    plc_token: &str,
+    user_recovery_key: Option<&str>,
+) -> Result<bsky_sdk::api::com::atproto::identity::sign_plc_operation::InputData, MigrationError> {
+    let mut rotation_keys = recommended.rotation_keys.unwrap_or_default();
+    if let Some(recovery_key) = user_recovery_key {
+        rotation_keys.insert(0, recovery_key.to_string());
+    }
+    Ok(
+        bsky_sdk::api::com::atproto::identity::sign_plc_operation::InputData {
+            also_known_as: recommended.also_known_as,
+            rotation_keys: Some(rotation_keys),
+            services: recommended.services,
+            token: Some(plc_token.to_string()),
+            verification_methods: recommended.verification_methods,
+        },
+    )
+}
 
 #[derive(Deserialize, Serialize)]
 pub struct MigratePlcRequest {
@@ -53,22 +74,11 @@ pub async fn migrate_plc_api(req: MigratePlcRequest) -> Result<(), MigrationErro
     .await?;
     tracing::info!("[{}] Fetching recommended PLC credentials", did);
     let recommended_did = recommended_plc(&agent).await?;
-    use bsky_sdk::api::com::atproto::identity::sign_plc_operation::InputData;
-
-    let mut rotation_keys = recommended_did.rotation_keys.unwrap();
-
-    if let Some(recovery_key) = &req.user_recovery_key {
-        tracing::info!("[{}] Inserting user recovery key into rotation keys", did);
-        rotation_keys.insert(0, recovery_key.clone());
-    }
-
-    let new_plc = InputData {
-        also_known_as: recommended_did.also_known_as,
-        rotation_keys: Some(rotation_keys),
-        services: recommended_did.services,
-        token: Some(req.plc_signing_token.clone()),
-        verification_methods: recommended_did.verification_methods,
-    };
+    let new_plc = build_migration_plc_input(
+        recommended_did,
+        &req.plc_signing_token,
+        req.user_recovery_key.as_deref(),
+    )?;
     tracing::debug!(
         "[{}] Logging in to origin {} to sign PLC op",
         did,
@@ -99,6 +109,8 @@ pub async fn migrate_plc_api(req: MigratePlcRequest) -> Result<(), MigrationErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bsky_sdk::api::types::Unknown;
+    use std::collections::BTreeMap;
 
     fn sample_request(user_recovery_key: Option<String>) -> MigratePlcRequest {
         MigratePlcRequest {
@@ -133,5 +145,35 @@ mod tests {
         let dbg = format!("{:?}", req);
         assert!(dbg.contains(REDACTED));
         assert!(dbg.contains("None"));
+    }
+
+    #[test]
+    fn migration_plc_input_preserves_atproto_kem_verification_method() {
+        let kem = serde_json::from_value(serde_json::json!("did:key:kem-test"))
+            .expect("test DataModel value");
+        let verification_methods = Unknown::Object(BTreeMap::from([
+            (
+                "atproto".to_string(),
+                serde_json::from_value(serde_json::json!("did:key:atproto-test"))
+                    .expect("test DataModel value"),
+            ),
+            ("atproto_kem".to_string(), kem),
+        ]));
+        let recommended = RecommendedDidOutputData {
+            also_known_as: Some(vec!["at://alice.test".to_string()]),
+            rotation_keys: Some(vec!["did:key:old".to_string()]),
+            services: None,
+            verification_methods: Some(verification_methods),
+        };
+
+        let input = build_migration_plc_input(recommended, "plc-token", Some("did:key:recovery"))
+            .expect("PLC input should build");
+        let serialized = serde_json::to_value(input).expect("PLC input should serialize");
+
+        assert_eq!(serialized["rotationKeys"][0], "did:key:recovery");
+        assert_eq!(
+            serialized["verificationMethods"]["atproto_kem"],
+            "did:key:kem-test"
+        );
     }
 }

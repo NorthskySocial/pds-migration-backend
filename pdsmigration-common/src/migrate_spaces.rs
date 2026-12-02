@@ -143,6 +143,10 @@ async fn list_all_spaces(
 pub async fn migrate_spaces(
     req: MigrateSpacesRequest,
 ) -> Result<MigrateSpacesOutcome, MigrationError> {
+    let mut req = req;
+    crate::normalize_pds_host(&mut req.origin)?;
+    crate::normalize_pds_host(&mut req.destination)?;
+
     let destination_support = probe_spaces_support(
         req.destination.as_str(),
         Some(req.destination_token.as_str()),
