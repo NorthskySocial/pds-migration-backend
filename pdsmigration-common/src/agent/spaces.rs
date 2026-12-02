@@ -431,6 +431,19 @@ pub async fn get_space_blob(
     if !response.status().is_success() {
         return Err(read_error(response).await);
     }
+    if response
+        .headers()
+        .get("ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<i32>().ok())
+        .is_some_and(|remaining| remaining < 100)
+    {
+        return Err(SpaceXrpcError {
+            status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+            error: Some("RateLimitExceeded".to_string()),
+            message: "Space blob download rate limited".to_string(),
+        });
+    }
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
