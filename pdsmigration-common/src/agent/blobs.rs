@@ -134,9 +134,9 @@ pub async fn missing_blobs(agent: &BskyAgent) -> Result<Vec<RecordBlob>, Migrati
 }
 
 #[tracing::instrument(skip(agent))]
-pub async fn get_blob(agent: &BskyAgent, cid: Cid, did: Did) -> Result<Vec<u8>, ()> {
+pub async fn get_blob(agent: &BskyAgent, cid: Cid, did: Did) -> Result<Vec<u8>, MigrationError> {
     let did_str = did.as_str();
-    let result = agent
+    let bytes = agent
         .api
         .com
         .atproto
@@ -148,17 +148,15 @@ pub async fn get_blob(agent: &BskyAgent, cid: Cid, did: Did) -> Result<Vec<u8>, 
             },
             extra_data: Ipld::Null,
         })
-        .await;
-    match result {
-        Ok(output) => {
-            tracing::debug!("[{}] Successfully fetched blob: {:?}", did_str, output);
-            Ok(output.clone())
-        }
-        Err(e) => {
-            tracing::error!("[{}] Failed to fetch blob: {:?}", did_str, e);
-            Err(())
-        }
-    }
+        .await
+        .map_err(|error| {
+            tracing::error!("[{}] Failed to fetch blob: {:?}", did_str, error);
+            MigrationError::Upstream {
+                message: error.to_string(),
+            }
+        })?;
+    tracing::debug!("[{}] Successfully fetched {} byte blob", did_str, bytes.len());
+    Ok(bytes)
 }
 
 #[tracing::instrument(skip(agent, input))]
