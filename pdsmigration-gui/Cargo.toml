@@ -17,8 +17,8 @@ doctest = false
 pdsmigration-common = { workspace = true }
 derive_more = { workspace = true, features = ["display"] }
 bsky-sdk = { workspace = true }
-egui = { version = "0.32" }
-eframe = { version = "0.32", features = ["glow", "wgpu"] }
+egui = { version = "0.37" }
+eframe = { version = "0.37", features = ["glow", "wgpu"] }
 atrium-xrpc = "0.12.4"
 zip = { version = "9.9.0", default-features = false, features = ["aes-crypto"] }
 secp256k1 = { workspace = true }
@@ -27,7 +27,7 @@ unsigned-varint = "0.8.0"
 rand = { version = "0.10.4", features = ["thread_rng"] }
 tracing-subscriber = { workspace = true }
 tracing = { workspace = true }
-egui_extras = { version = "0.32", default-features = false, features = ["image"] }
+egui_extras = { version = "0.37", default-features = false, features = ["image"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64ct = { version = "1.8.3", features = ["alloc"] }
@@ -37,7 +37,7 @@ indexmap = { version = "2.14.2", features = ["serde"] }
 cid = "0.11.4"
 hex = { workspace = true }
 ipld-core = { workspace = true }
-rfd = "0.17"
+rfd = "0.18"
 reqwest = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "macros"] }
 
