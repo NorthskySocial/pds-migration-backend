@@ -155,7 +155,11 @@ pub async fn get_blob(agent: &BskyAgent, cid: Cid, did: Did) -> Result<Vec<u8>, 
                 message: error.to_string(),
             }
         })?;
-    tracing::debug!("[{}] Successfully fetched {} byte blob", did_str, bytes.len());
+    tracing::debug!(
+        "[{}] Successfully fetched {} byte blob",
+        did_str,
+        bytes.len()
+    );
     Ok(bytes)
 }
 
