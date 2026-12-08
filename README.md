@@ -18,7 +18,7 @@ network. It consists of three main packages:
 
 ## Technology Stack
 
-- **Language**: Rust (1.97.0 toolchain required)
+- **Language**: Rust
 - **GUI Framework**: egui/eframe with both glow and wgpu rendering backends
 - **Web Framework**: Actix-Web
 - **Cryptography**: secp256k1, multibase encoding
