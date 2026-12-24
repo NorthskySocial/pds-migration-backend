@@ -25,7 +25,7 @@ derive_more = { workspace = true, features = ["display", "error"] }
 futures-core = "0.3.34"
 bytes = "1.12.2"
 futures-util = { workspace = true }
-tokio = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["fs", "io-util"] }
 base64ct = { version = "1.8.3", features = ["alloc"] }
 hex = { workspace = true }
 secp256k1 = { workspace = true }

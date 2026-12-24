@@ -14,7 +14,7 @@ async fn export_import_repo_roundtrip() {
     let previous_key = std::env::var("PDS_RATE_LIMIT_BYPASS_KEY").ok();
     std::env::set_var("PDS_RATE_LIMIT_BYPASS_KEY", bypass_key);
     let did = unique_did("reporoundtrip");
-    let payload: &[u8] = b"fake-car-payload-for-wiremock-roundtrip";
+    let payload: Vec<u8> = (0..(128 * 1024)).map(|index| (index % 251) as u8).collect();
 
     Mock::given(method("GET"))
         .and(path("/xrpc/com.atproto.server.getSession"))
@@ -31,7 +31,7 @@ async fn export_import_repo_roundtrip() {
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("ratelimit-remaining", "1000")
-                .set_body_bytes(payload),
+                .set_body_bytes(payload.clone()),
         )
         .mount(&server)
         .await;
@@ -90,6 +90,14 @@ async fn export_import_repo_roundtrip() {
             .get("x-ratelimit-bypass")
             .and_then(|value| value.to_str().ok()),
         Some(bypass_key)
+    );
+    let payload_len = payload.len().to_string();
+    assert_eq!(
+        import_req
+            .headers
+            .get("content-length")
+            .and_then(|value| value.to_str().ok()),
+        Some(payload_len.as_str())
     );
     assert!(received
         .iter()
