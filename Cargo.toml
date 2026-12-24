@@ -27,6 +27,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 futures-util = "0.3.34"
 ipld-core = "0.4.3"
+bytes = "1.12.2"
 
 wiremock = "0.6.5"
 
