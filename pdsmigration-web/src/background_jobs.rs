@@ -160,13 +160,19 @@ impl Default for JobState {
 }
 
 impl JobState {
-    pub fn prune_finished(&mut self, retention: Duration) {
+    pub fn prune_finished(&mut self, retention: Duration) -> usize {
         let now = now_millis();
         let retention_ms = retention.as_millis() as u64;
+        let previous_count = self.records.len();
         self.records.retain(|_, r| match r.finished_at {
             Some(finished_at) => now.saturating_sub(finished_at) < retention_ms,
             None => true,
         });
+        let removed = previous_count - self.records.len();
+        if removed > 0 {
+            self.records.shrink_to_fit();
+        }
+        removed
     }
 
     pub fn set_running(&mut self, id: Uuid) {
@@ -296,6 +302,11 @@ impl JobManager {
     pub async fn get(&self, id: Uuid) -> Option<JobRecord> {
         let st = self.state.read().await;
         st.records.get(&id).cloned()
+    }
+
+    pub async fn prune_finished(&self) -> usize {
+        let mut st = self.state.write().await;
+        st.prune_finished(self.retention)
     }
 
     /// True while any job is queued or running, meaning on-disk
@@ -430,6 +441,21 @@ impl JobManager {
 impl Default for JobManager {
     fn default() -> Self {
         Self::new(Duration::from_secs(DEFAULT_JOB_RETENTION_SECS))
+    }
+}
+
+pub async fn run_periodic_job_pruning(jobs: JobManager, interval: Duration) {
+    tracing::info!(
+        interval_secs = interval.as_secs(),
+        "Starting completed job record pruner",
+    );
+
+    loop {
+        tokio::time::sleep(interval).await;
+        let pruned = jobs.prune_finished().await;
+        if pruned > 0 {
+            tracing::info!(pruned, "Pruned expired completed job records");
+        }
     }
 }
 
@@ -1084,6 +1110,22 @@ mod tests {
     async fn test_job_manager_get_returns_none_when_unknown() {
         let mgr = JobManager::new(Duration::from_secs(DEFAULT_JOB_RETENTION_SECS));
         assert!(mgr.get(Uuid::new_v4()).await.is_none());
+    }
+
+    #[actix_rt::test]
+    async fn test_job_manager_prune_finished_timer_state() {
+        let mgr = JobManager::new(Duration::from_secs(1));
+        let id = Uuid::new_v4();
+        {
+            let mut st = mgr.state.write().await;
+            let mut record = JobRecord::new(id, JobKind::UploadBlobs);
+            record.status = JobStatus::Success;
+            record.finished_at = Some(now_millis().saturating_sub(10_000));
+            st.records.insert(id, record);
+        }
+
+        assert_eq!(mgr.prune_finished().await, 1);
+        assert!(mgr.get(id).await.is_none());
     }
 
     #[actix_rt::test]
