@@ -128,6 +128,11 @@ async fn main() -> io::Result<()> {
         Duration::from_secs(app_config.artifact_gc_interval_secs),
     ));
 
+    tokio::spawn(background_jobs::run_periodic_job_pruning(
+        job_manager.clone(),
+        Duration::from_secs(300),
+    ));
+
     tokio::spawn(migration_tracker::run_periodic_cleanup(
         app_config.migration_tracker.clone(),
         Duration::from_secs(app_config.artifact_gc_interval_secs),

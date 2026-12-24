@@ -7,6 +7,7 @@ use crate::{
 use bsky_sdk::api::com::atproto::repo::list_missing_blobs::RecordBlob;
 use bsky_sdk::api::types::string::{Cid, Did};
 use bsky_sdk::BskyAgent;
+use bytes::Bytes;
 use futures_util::StreamExt;
 use ipld_core::ipld::Ipld;
 use std::sync::OnceLock;
@@ -166,7 +167,7 @@ pub async fn get_blob(agent: &BskyAgent, cid: Cid, did: Did) -> Result<Vec<u8>, 
 #[tracing::instrument(skip(agent, input))]
 pub async fn upload_blob(
     agent: &BskyAgent,
-    input: Vec<u8>,
+    input: Bytes,
     blob_id: &str,
 ) -> Result<(), MigrationError> {
     let pds_host = agent.get_endpoint().await;

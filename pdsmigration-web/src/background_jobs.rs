@@ -2,6 +2,7 @@ use crate::errors::ApiError;
 use crate::metrics::{migration_error_type, MigrationMetrics};
 use crate::migration_tracker::MigrationTracker;
 use bsky_sdk::api::agent::Configure;
+use bytes::Bytes;
 use derive_more::Display;
 use futures_util::StreamExt;
 use pdsmigration_common::{
@@ -159,13 +160,19 @@ impl Default for JobState {
 }
 
 impl JobState {
-    pub fn prune_finished(&mut self, retention: Duration) {
+    pub fn prune_finished(&mut self, retention: Duration) -> usize {
         let now = now_millis();
         let retention_ms = retention.as_millis() as u64;
+        let previous_count = self.records.len();
         self.records.retain(|_, r| match r.finished_at {
             Some(finished_at) => now.saturating_sub(finished_at) < retention_ms,
             None => true,
         });
+        let removed = previous_count - self.records.len();
+        if removed > 0 {
+            self.records.shrink_to_fit();
+        }
+        removed
     }
 
     pub fn set_running(&mut self, id: Uuid) {
@@ -295,6 +302,11 @@ impl JobManager {
     pub async fn get(&self, id: Uuid) -> Option<JobRecord> {
         let st = self.state.read().await;
         st.records.get(&id).cloned()
+    }
+
+    pub async fn prune_finished(&self) -> usize {
+        let mut st = self.state.write().await;
+        st.prune_finished(self.retention)
     }
 
     /// True while any job is queued or running, meaning on-disk
@@ -429,6 +441,21 @@ impl JobManager {
 impl Default for JobManager {
     fn default() -> Self {
         Self::new(Duration::from_secs(DEFAULT_JOB_RETENTION_SECS))
+    }
+}
+
+pub async fn run_periodic_job_pruning(jobs: JobManager, interval: Duration) {
+    tracing::info!(
+        interval_secs = interval.as_secs(),
+        "Starting completed job record pruner",
+    );
+
+    loop {
+        tokio::time::sleep(interval).await;
+        let pruned = jobs.prune_finished().await;
+        if pruned > 0 {
+            tracing::info!(pruned, "Pruned expired completed job records");
+        }
     }
 }
 
@@ -671,7 +698,7 @@ async fn upload_blobs_api_job(
                 let path = blob.path();
                 let blob_cid_str = blob.file_name().to_string_lossy().to_string();
                 let file = match tokio::fs::read(&path).await {
-                    Ok(data) => data,
+                    Ok(data) => Bytes::from(data),
                     Err(error) => {
                         tracing::error!("[{}] {}", did_inner, error.to_string());
                         return (
@@ -736,7 +763,7 @@ async fn upload_blobs_api_job(
         );
         for (path, blob_cid_str) in failed {
             let file = match tokio::fs::read(&path).await {
-                Ok(data) => data,
+                Ok(data) => Bytes::from(data),
                 Err(error) => {
                     tracing::error!("[{}] Failed to read blob {}: {}", did, blob_cid_str, error);
                     let mut st = state.write().await;
@@ -819,7 +846,7 @@ async fn export_repo_api_job(
 /// Upload a single blob, retrying transient failures with exponential backoff.
 async fn upload_blob_with_retries(
     agent: &bsky_sdk::BskyAgent,
-    file: Vec<u8>,
+    file: Bytes,
     blob_cid: &str,
     did: &str,
     max_attempts: u32,
@@ -1086,6 +1113,22 @@ mod tests {
     }
 
     #[actix_rt::test]
+    async fn test_job_manager_prune_finished_timer_state() {
+        let mgr = JobManager::new(Duration::from_secs(1));
+        let id = Uuid::new_v4();
+        {
+            let mut st = mgr.state.write().await;
+            let mut record = JobRecord::new(id, JobKind::UploadBlobs);
+            record.status = JobStatus::Success;
+            record.finished_at = Some(now_millis().saturating_sub(10_000));
+            st.records.insert(id, record);
+        }
+
+        assert_eq!(mgr.prune_finished().await, 1);
+        assert!(mgr.get(id).await.is_none());
+    }
+
+    #[actix_rt::test]
     async fn test_job_manager_get_after_manual_insert() {
         let mgr = JobManager::new(Duration::from_secs(DEFAULT_JOB_RETENTION_SECS));
         let id = Uuid::new_v4();
@@ -1190,5 +1233,14 @@ mod tests {
         let delay = backoff_delay(2);
         assert!(delay >= Duration::from_millis(backoff_base_ms(2)));
         assert!(delay < Duration::from_millis(backoff_base_ms(2) + BACKOFF_JITTER_MS));
+    }
+
+    #[test]
+    fn test_blob_payload_clone_shares_storage() {
+        let payload = Bytes::from(vec![0_u8; 1024]);
+        let retry_payload = payload.clone();
+
+        assert_eq!(payload.as_ptr(), retry_payload.as_ptr());
+        assert_eq!(payload.len(), retry_payload.len());
     }
 }
